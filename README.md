@@ -1,72 +1,86 @@
 # wol
 
-Windows 向けの Wake-on-LAN (WoL) 送信 CLI ツールです。  
-対象の MAC アドレス・ポート・ブロードキャスト IP・愛称を TOML 設定ファイルに保存し、`wol <愛称>` でマジックパケットを送信できます。
+[日本語 (Japanese)](README.ja.md)
 
-## ビルド
+A lightweight Wake-on-LAN (WoL) CLI tool for Windows written in Go with zero external dependencies.  
+Save target MAC addresses, ports, broadcast IPs, and aliases in a TOML config file, then wake a machine simply by running `wol <alias>`.
+
+## Features
+
+- Send Wake-on-LAN magic packets by alias (`wol main-pc`)
+- Wake multiple targets at once (`wol main-pc nas`)
+- Manage targets from the CLI (`add`, `list`, `remove`, `config`)
+- Accepts flexible MAC formats (`AA:BB:CC:DD:EE:FF`, `AA-BB-CC-DD-EE-FF`, `AABBCCDDEEFF`)
+- Per-target UDP port and broadcast IPv4 configuration
+- `--dry-run` mode to preview without transmitting
+- Single standalone `.exe` binary with no runtime dependencies
+
+## Build
+
+Requires Go 1.24 or later.
 
 ```powershell
 go build -o wol.exe .
 ```
 
-ビルドした `wol.exe` を PATH の通ったディレクトリ（例: `%USERPROFILE%\bin`）に置くと、どこからでも `wol` コマンドが使えます。
+Place `wol.exe` in a directory on your `PATH` (for example, `%USERPROFILE%\bin`) to use `wol` from anywhere.
 
-## 使い方
+## Usage
 
-### ターゲットの登録 (`add`)
+### Add a target (`add`)
 
 ```powershell
-# 基本（ポート 9、ブロードキャスト 255.255.255.255）
+# Basic (default port: 9, default broadcast: 255.255.255.255)
 wol add main-pc AA:BB:CC:DD:EE:FF
 
-# ポート・ブロードキャスト IP・説明を指定
+# Specify port, broadcast IP, and description
 wol add nas 11-22-33-44-55-66 -p 7 -b 192.168.1.255 -d "Home NAS"
 
-# 既存ターゲットの上書き
+# Overwrite an existing target
 wol add main-pc AA:BB:CC:DD:EE:FF -b 192.168.1.255 --force
 ```
 
-> **Windows でのヒント**: WSL / Docker / VPN 等の仮想 NIC がある場合、`255.255.255.255` が意図しないインターフェースに送られることがあります。起動しない場合は `-b 192.168.x.255` のようにサブネットのブロードキャスト IP を指定してください。
+> **Windows tip**: If your machine has virtual network adapters (WSL, Docker, VPN, etc.), `255.255.255.255` may be routed to the wrong interface. If a target does not wake up, specify your subnet broadcast IP with `-b` (e.g., `-b 192.168.1.255`).
 
-### マジックパケット送信
+### Send a magic packet
 
 ```powershell
-# 愛称を指定して送信
+# Wake by alias
 wol main-pc
 
-# 複数台へ同時送信
+# Wake multiple targets
 wol main-pc nas
 
-# 一時的にポートやブロードキャストを上書き
+# Temporarily override port or broadcast IP
 wol main-pc -p 7 -b 192.168.1.255
 
-# 送信せずに内容だけ確認
+# Preview without sending
 wol main-pc --dry-run
 ```
 
-### 一覧表示 (`list` / `ls`)
+### List targets (`list` / `ls`)
 
 ```powershell
 wol list
 ```
 
-### 削除 (`remove` / `rm` / `delete`)
+### Remove targets (`remove` / `rm` / `delete`)
 
 ```powershell
 wol remove main-pc
 ```
 
-### 設定ファイルの確認 (`config`)
+### Show config path (`config`)
 
 ```powershell
 wol config
 wol config --path
 ```
 
-## 設定ファイル
+## Configuration File
 
-デフォルトの保存場所は `%APPDATA%\wol\config.toml` です。  
-環境変数 `WOL_CONFIG` または `-c` / `--config <path>` オプションで変更できます。
+By default, the config file is stored at `%APPDATA%\wol\config.toml`.  
+You can override the path with the `WOL_CONFIG` environment variable or the `-c` / `--config <path>` flag.
 
 ```toml
 # Wake-on-LAN targets configuration
@@ -82,3 +96,13 @@ mac = "11:22:33:44:55:66"
 port = 7
 broadcast = "255.255.255.255"
 ```
+
+## Tests
+
+```powershell
+go test -v ./...
+```
+
+## License
+
+[MIT](LICENSE)
