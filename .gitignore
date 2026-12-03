@@ -1,0 +1,12 @@
+# Built binaries
+wol.exe
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Local personal config files
+config.toml
+*.local.toml
