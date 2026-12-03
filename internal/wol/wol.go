@@ -99,8 +99,49 @@ func BuildMagicPacket(mac [6]byte) []byte {
 	return pkt
 }
 
+// ResolveInterfaceIPv4 returns the first IPv4 address assigned to the named network interface.
+func ResolveInterfaceIPv4(ifaceName string) (net.IP, error) {
+	name := strings.TrimSpace(ifaceName)
+	if name == "" {
+		return nil, fmt.Errorf("interface name is empty")
+	}
+
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		var names []string
+		if ifaces, listErr := net.Interfaces(); listErr == nil {
+			for _, candidate := range ifaces {
+				names = append(names, candidate.Name)
+			}
+		}
+		if len(names) > 0 {
+			return nil, fmt.Errorf("interface %q not found (available: %s)", name, strings.Join(names, ", "))
+		}
+		return nil, fmt.Errorf("interface %q not found: %w", name, err)
+	}
+
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return nil, fmt.Errorf("list addresses for interface %q: %w", name, err)
+	}
+	for _, addr := range addrs {
+		var ip net.IP
+		switch v := addr.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip4 := ip.To4(); ip4 != nil {
+			return ip4, nil
+		}
+	}
+	return nil, fmt.Errorf("interface %q has no IPv4 address", name)
+}
+
 // Send transmits a Wake-on-LAN magic packet over UDPv4 to broadcastIP:port.
-func Send(mac [6]byte, broadcastIP string, port int) error {
+// If ifaceName is non-empty, the UDP socket is bound to that interface's IPv4 address.
+func Send(mac [6]byte, broadcastIP string, port int, ifaceName string) error {
 	ip4, err := ValidateBroadcast(broadcastIP)
 	if err != nil {
 		return err
@@ -109,9 +150,18 @@ func Send(mac [6]byte, broadcastIP string, port int) error {
 		return err
 	}
 
+	localIP := net.IPv4zero
+	if strings.TrimSpace(ifaceName) != "" {
+		resolved, err := ResolveInterfaceIPv4(ifaceName)
+		if err != nil {
+			return err
+		}
+		localIP = resolved
+	}
+
 	pkt := BuildMagicPacket(mac)
 
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: localIP, Port: 0})
 	if err != nil {
 		return fmt.Errorf("open UDP socket: %w", err)
 	}

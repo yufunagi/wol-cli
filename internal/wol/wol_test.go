@@ -105,7 +105,7 @@ func TestSendLoopback(t *testing.T) {
 	port := ln.LocalAddr().(*net.UDPAddr).Port
 	mac := [6]byte{0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01}
 
-	if err := Send(mac, "127.0.0.1", port); err != nil {
+	if err := Send(mac, "127.0.0.1", port, ""); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 
@@ -120,4 +120,43 @@ func TestSendLoopback(t *testing.T) {
 	if !bytes.Equal(buf[:n], want) {
 		t.Fatalf("received packet mismatch: got %d bytes, want %d bytes", n, len(want))
 	}
+}
+
+func TestResolveInterfaceIPv4(t *testing.T) {
+	if _, err := ResolveInterfaceIPv4(""); err == nil {
+		t.Errorf("ResolveInterfaceIPv4(\"\") expected error")
+	}
+	if _, err := ResolveInterfaceIPv4("non-existent-interface-xyz-999"); err == nil {
+		t.Errorf("ResolveInterfaceIPv4(non-existent) expected error")
+	}
+
+	// Find any local interface that has an IPv4 address and verify resolution succeeds.
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatalf("net.Interfaces: %v", err)
+	}
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		hasIPv4 := false
+		for _, a := range addrs {
+			if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP.To4() != nil {
+				hasIPv4 = true
+				break
+			}
+		}
+		if hasIPv4 {
+			ip, err := ResolveInterfaceIPv4(iface.Name)
+			if err != nil {
+				t.Fatalf("ResolveInterfaceIPv4(%q) unexpected error: %v", iface.Name, err)
+			}
+			if ip.To4() == nil {
+				t.Fatalf("ResolveInterfaceIPv4(%q) returned non-IPv4: %v", iface.Name, ip)
+			}
+			return
+		}
+	}
+	t.Skip("no interface with IPv4 address available in this environment")
 }

@@ -21,6 +21,7 @@ type Target struct {
 	MAC         string
 	Port        int
 	Broadcast   string
+	Interface   string
 	Description string
 }
 
@@ -124,6 +125,12 @@ func Parse(content string) (*Config, error) {
 				return nil, fmt.Errorf("config line %d (broadcast): %w", lineNum, err)
 			}
 			t.Broadcast = v
+		case "interface":
+			v, err := parseTOMLString(rawVal)
+			if err != nil {
+				return nil, fmt.Errorf("config line %d (interface): %w", lineNum, err)
+			}
+			t.Interface = v
 		case "description":
 			v, err := parseTOMLString(rawVal)
 			if err != nil {
@@ -200,6 +207,9 @@ func Format(cfg *Config) string {
 		fmt.Fprintf(&b, "mac = %s\n", strconv.Quote(t.MAC))
 		fmt.Fprintf(&b, "port = %d\n", port)
 		fmt.Fprintf(&b, "broadcast = %s\n", strconv.Quote(broadcast))
+		if t.Interface != "" {
+			fmt.Fprintf(&b, "interface = %s\n", strconv.Quote(t.Interface))
+		}
 		if t.Description != "" {
 			fmt.Fprintf(&b, "description = %s\n", strconv.Quote(t.Description))
 		}

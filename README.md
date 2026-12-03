@@ -7,11 +7,11 @@ Save target MAC addresses, ports, broadcast IPs, and aliases in a TOML config fi
 
 ## Features
 
-- Send Wake-on-LAN magic packets by alias (`wol main-pc`)
+- Send Wake-on-LAN magic packets by alias (`wol main-pc`) or directly by MAC address (`wol AA:BB:CC:DD:EE:FF`)
 - Wake multiple targets at once (`wol main-pc nas`)
 - Manage targets from the CLI (`add`, `list`, `remove`, `config`)
 - Accepts flexible MAC formats (`AA:BB:CC:DD:EE:FF`, `AA-BB-CC-DD-EE-FF`, `AABBCCDDEEFF`)
-- Per-target UDP port and broadcast IPv4 configuration
+- Per-target UDP port, broadcast IPv4, and source network interface (`-i`) configuration
 - `--dry-run` mode to preview without transmitting
 - Single standalone `.exe` binary with no runtime dependencies
 
@@ -33,14 +33,14 @@ Place `wol.exe` in a directory on your `PATH` (for example, `%USERPROFILE%\bin`)
 # Basic (default port: 9, default broadcast: 255.255.255.255)
 wol add main-pc AA:BB:CC:DD:EE:FF
 
-# Specify port, broadcast IP, and description
-wol add nas 11-22-33-44-55-66 -p 7 -b 192.168.1.255 -d "Home NAS"
+# Specify port, broadcast IP, network interface, and description
+wol add nas 11-22-33-44-55-66 -p 7 -b 192.168.1.255 -i Ethernet -d "Home NAS"
 
 # Overwrite an existing target
 wol add main-pc AA:BB:CC:DD:EE:FF -b 192.168.1.255 --force
 ```
 
-> **Windows tip**: If your machine has virtual network adapters (WSL, Docker, VPN, etc.), `255.255.255.255` may be routed to the wrong interface. If a target does not wake up, specify your subnet broadcast IP with `-b` (e.g., `-b 192.168.1.255`).
+> **Windows tip**: If your machine has virtual network adapters (WSL, Docker, VPN, etc.), `255.255.255.255` may be routed to the wrong interface. Specify your subnet broadcast IP with `-b` (e.g., `-b 192.168.1.255`) and/or the source adapter name with `-i` (e.g., `-i Ethernet` or `-i Wi-Fi`).
 
 ### Send a magic packet
 
@@ -48,11 +48,14 @@ wol add main-pc AA:BB:CC:DD:EE:FF -b 192.168.1.255 --force
 # Wake by alias
 wol main-pc
 
-# Wake multiple targets
+# Wake directly by unregistered MAC address
+wol AA:BB:CC:DD:EE:FF
+
+# Wake multiple targets (aliases and MAC addresses can be mixed)
 wol main-pc nas
 
-# Temporarily override port or broadcast IP
-wol main-pc -p 7 -b 192.168.1.255
+# Temporarily override port, broadcast IP, or source interface
+wol main-pc -p 7 -b 192.168.1.255 -i Ethernet
 
 # Preview without sending
 wol main-pc --dry-run
@@ -89,6 +92,7 @@ You can override the path with the `WOL_CONFIG` environment variable or the `-c`
 mac = "AA:BB:CC:DD:EE:FF"
 port = 9
 broadcast = "192.168.1.255"
+interface = "Ethernet"
 description = "Desktop PC"
 
 [targets.nas]

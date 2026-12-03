@@ -28,7 +28,7 @@ var reservedNames = map[string]bool{
 }
 
 // Sender transmits a Wake-on-LAN magic packet.
-type Sender func(mac [6]byte, broadcastIP string, port int) error
+type Sender func(mac [6]byte, broadcastIP string, port int, ifaceName string) error
 
 // Runner executes CLI commands with injectable IO and packet sender.
 type Runner struct {
@@ -108,8 +108,9 @@ func (r *Runner) cmdSend(cfgPath string, args []string) int {
 		portOverride      int
 		hasPortOverride   bool
 		broadcastOverride string
+		ifaceOverride     string
 		dryRun            bool
-		names             []string
+		targets           []string
 	)
 
 	for i := 0; i < len(args); i++ {
@@ -148,17 +149,28 @@ func (r *Runner) cmdSend(cfgPath string, args []string) int {
 				return 1
 			}
 			broadcastOverride = args[i]
+		case "-i", "--interface":
+			if i+1 >= len(args) {
+				fmt.Fprintf(r.Stderr, "Error: %s requires a value\n", arg)
+				return 1
+			}
+			i++
+			if strings.TrimSpace(args[i]) == "" {
+				fmt.Fprintf(r.Stderr, "Error: %s requires a non-empty interface name\n", arg)
+				return 1
+			}
+			ifaceOverride = args[i]
 		default:
 			if strings.HasPrefix(arg, "-") {
 				fmt.Fprintf(r.Stderr, "Error: unknown flag %q\n", arg)
 				return 1
 			}
-			names = append(names, arg)
+			targets = append(targets, arg)
 		}
 	}
 
-	if len(names) == 0 {
-		fmt.Fprintln(r.Stderr, "Error: target name is required")
+	if len(targets) == 0 {
+		fmt.Fprintln(r.Stderr, "Error: target name or MAC address is required")
 		r.printSendUsage(r.Stderr)
 		return 1
 	}
@@ -170,61 +182,83 @@ func (r *Runner) cmdSend(cfgPath string, args []string) int {
 	}
 
 	exitCode := 0
-	for _, name := range names {
-		target, ok := cfg.Targets[name]
-		if !ok {
-			fmt.Fprintf(r.Stderr, "Error: target %q not found in %s\n", name, cfgPath)
+	for _, spec := range targets {
+		var (
+			label     string
+			mac       [6]byte
+			port      = wol.DefaultPort
+			broadcast = wol.DefaultBroadcast
+			ifaceName string
+		)
+
+		if target, ok := cfg.Targets[spec]; ok {
+			parsedMAC, err := wol.ParseMAC(target.MAC)
+			if err != nil {
+				fmt.Fprintf(r.Stderr, "Error: target %q has invalid MAC: %v\n", spec, err)
+				exitCode = 1
+				continue
+			}
+			mac = parsedMAC
+			label = fmt.Sprintf("%s (%s)", spec, wol.FormatMAC(mac))
+			port = target.Port
+			broadcast = target.Broadcast
+			ifaceName = target.Interface
+		} else if parsedMAC, err := wol.ParseMAC(spec); err == nil {
+			mac = parsedMAC
+			label = wol.FormatMAC(mac)
+		} else {
+			fmt.Fprintf(r.Stderr, "Error: target %q not found in %s (and is not a valid MAC address)\n", spec, cfgPath)
 			available := cfg.SortedNames()
 			if len(available) > 0 {
 				fmt.Fprintf(r.Stderr, "Available targets: %s\n", strings.Join(available, ", "))
 			} else {
-				fmt.Fprintln(r.Stderr, "No targets registered yet. Use 'wol add <name> <mac>' to add one.")
+				fmt.Fprintln(r.Stderr, "No targets registered yet. Use 'wol add <name> <mac>' to add one, or pass a MAC address directly.")
 			}
 			exitCode = 1
 			continue
 		}
 
-		mac, err := wol.ParseMAC(target.MAC)
-		if err != nil {
-			fmt.Fprintf(r.Stderr, "Error: target %q has invalid MAC: %v\n", name, err)
-			exitCode = 1
-			continue
-		}
-
-		port := target.Port
 		if hasPortOverride {
 			port = portOverride
 		}
 		if err := wol.ValidatePort(port); err != nil {
-			fmt.Fprintf(r.Stderr, "Error: target %q: %v\n", name, err)
+			fmt.Fprintf(r.Stderr, "Error: target %q: %v\n", spec, err)
 			exitCode = 1
 			continue
 		}
 
-		broadcast := target.Broadcast
 		if broadcastOverride != "" {
 			broadcast = broadcastOverride
 		}
 		if _, err := wol.ValidateBroadcast(broadcast); err != nil {
-			fmt.Fprintf(r.Stderr, "Error: target %q: %v\n", name, err)
+			fmt.Fprintf(r.Stderr, "Error: target %q: %v\n", spec, err)
 			exitCode = 1
 			continue
+		}
+
+		if ifaceOverride != "" {
+			ifaceName = ifaceOverride
+		}
+
+		ifaceSuffix := ""
+		if ifaceName != "" {
+			ifaceSuffix = fmt.Sprintf(" [iface: %s]", ifaceName)
 		}
 
 		if dryRun {
-			fmt.Fprintf(r.Stdout, "[dry-run] Would send magic packet to %s (%s) via %s:%d\n",
-				name, wol.FormatMAC(mac), broadcast, port)
+			fmt.Fprintf(r.Stdout, "[dry-run] Would send magic packet to %s via %s:%d%s\n",
+				label, broadcast, port, ifaceSuffix)
 			continue
 		}
 
-		if err := r.Send(mac, broadcast, port); err != nil {
-			fmt.Fprintf(r.Stderr, "Error: failed to wake %q: %v\n", name, err)
+		if err := r.Send(mac, broadcast, port, ifaceName); err != nil {
+			fmt.Fprintf(r.Stderr, "Error: failed to wake %q: %v\n", spec, err)
 			exitCode = 1
 			continue
 		}
 
-		fmt.Fprintf(r.Stdout, "Sent magic packet to %s (%s) via %s:%d\n",
-			name, wol.FormatMAC(mac), broadcast, port)
+		fmt.Fprintf(r.Stdout, "Sent magic packet to %s via %s:%d%s\n",
+			label, broadcast, port, ifaceSuffix)
 	}
 
 	return exitCode
@@ -234,6 +268,7 @@ func (r *Runner) cmdAdd(cfgPath string, args []string) int {
 	var (
 		port        = wol.DefaultPort
 		broadcast   = wol.DefaultBroadcast
+		ifaceName   string
 		description string
 		force       bool
 		positional  []string
@@ -266,6 +301,13 @@ func (r *Runner) cmdAdd(cfgPath string, args []string) int {
 			}
 			i++
 			broadcast = args[i]
+		case "-i", "--interface":
+			if i+1 >= len(args) {
+				fmt.Fprintf(r.Stderr, "Error: %s requires a value\n", arg)
+				return 1
+			}
+			i++
+			ifaceName = strings.TrimSpace(args[i])
 		case "-d", "--desc", "--description":
 			if i+1 >= len(args) {
 				fmt.Fprintf(r.Stderr, "Error: %s requires a value\n", arg)
@@ -330,6 +372,7 @@ func (r *Runner) cmdAdd(cfgPath string, args []string) int {
 		MAC:         wol.FormatMAC(mac),
 		Port:        port,
 		Broadcast:   broadcast,
+		Interface:   ifaceName,
 		Description: description,
 	}
 
@@ -342,7 +385,11 @@ func (r *Runner) cmdAdd(cfgPath string, args []string) int {
 	if exists {
 		action = "Updated"
 	}
-	fmt.Fprintf(r.Stdout, "%s target %q (%s, %s:%d)\n", action, name, wol.FormatMAC(mac), broadcast, port)
+	ifaceSuffix := ""
+	if ifaceName != "" {
+		ifaceSuffix = fmt.Sprintf(", iface: %s", ifaceName)
+	}
+	fmt.Fprintf(r.Stdout, "%s target %q (%s, %s:%d%s)\n", action, name, wol.FormatMAC(mac), broadcast, port, ifaceSuffix)
 	return 0
 }
 
@@ -419,10 +466,14 @@ func (r *Runner) cmdList(cfgPath string, args []string) int {
 	}
 
 	tw := tabwriter.NewWriter(r.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tMAC\tPORT\tBROADCAST\tDESCRIPTION")
+	fmt.Fprintln(tw, "NAME\tMAC\tPORT\tBROADCAST\tINTERFACE\tDESCRIPTION")
 	for _, name := range names {
 		t := cfg.Targets[name]
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n", name, t.MAC, t.Port, t.Broadcast, t.Description)
+		iface := t.Interface
+		if iface == "" {
+			iface = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\n", name, t.MAC, t.Port, t.Broadcast, iface, t.Description)
 	}
 	tw.Flush()
 	return 0
@@ -484,36 +535,38 @@ func (r *Runner) printUsage(w io.Writer) {
 	fmt.Fprint(w, `wol - Wake-on-LAN CLI tool
 
 Usage:
-  wol <name> [<name2> ...] [options]       Send magic packet to target(s)
-  wol send <name> [<name2> ...] [options]  Explicit send command
-  wol add <name> <mac> [options]           Add a new target
-  wol remove <name> [<name2> ...]          Remove target(s) (aliases: rm, delete)
-  wol list                                 List registered targets (alias: ls)
-  wol config [--path]                      Show config file path
-  wol version                              Show version
+  wol <name|mac> [<name|mac> ...] [options]       Send magic packet to target(s) or MAC(s)
+  wol send <name|mac> [<name|mac> ...] [options]  Explicit send command
+  wol add <name> <mac> [options]                  Add a new target
+  wol remove <name> [<name2> ...]                 Remove target(s) (aliases: rm, delete)
+  wol list                                        List registered targets (alias: ls)
+  wol config [--path]                             Show config file path
+  wol version                                     Show version
 
 Global options:
-  -c, --config <path>   Override config file path (default: %APPDATA%\wol\config.toml or $WOL_CONFIG)
-  -h, --help            Show help
-  -v, --version         Show version
+  -c, --config <path>        Override config file path (default: %APPDATA%\wol\config.toml or $WOL_CONFIG)
+  -h, --help                 Show help
+  -v, --version              Show version
 
 Send options:
   -p, --port <port>          Override UDP port (default: target's port or 9)
   -b, --broadcast <ip>       Override broadcast IPv4 (default: target's broadcast or 255.255.255.255)
+  -i, --interface <name>     Override source network interface name (e.g. Ethernet, Wi-Fi)
       --dry-run              Show what would be sent without transmitting
 
 Add options:
   -p, --port <port>          UDP port (default: 9)
   -b, --broadcast <ip>       Broadcast IPv4 address (default: 255.255.255.255)
+  -i, --interface <name>     Source network interface name (optional)
   -d, --desc <text>          Optional description
   -f, --force                Overwrite if target already exists
 `)
 }
 
 func (r *Runner) printSendUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: wol [send] <name> [<name2> ...] [-p <port>] [-b <broadcast>] [--dry-run]")
+	fmt.Fprintln(w, "Usage: wol [send] <name|mac> [<name|mac> ...] [-p <port>] [-b <broadcast>] [-i <interface>] [--dry-run]")
 }
 
 func (r *Runner) printAddUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: wol add <name> <mac> [-p <port>] [-b <broadcast>] [-d <description>] [-f]")
+	fmt.Fprintln(w, "Usage: wol add <name> <mac> [-p <port>] [-b <broadcast>] [-i <interface>] [-d <description>] [-f]")
 }

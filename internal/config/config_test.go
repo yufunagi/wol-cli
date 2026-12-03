@@ -13,6 +13,7 @@ func TestParseAndFormatRoundTrip(t *testing.T) {
 		MAC:         "AA:BB:CC:DD:EE:FF",
 		Port:        9,
 		Broadcast:   "192.168.1.255",
+		Interface:   "Ethernet",
 		Description: "Desktop PC",
 	}
 	cfg.Targets["my nas"] = Target{
